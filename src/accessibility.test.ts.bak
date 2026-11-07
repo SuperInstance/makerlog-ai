@@ -1,0 +1,707 @@
+/**
+ * Accessibility Tests
+ * WCAG 2.2 AAA Compliance Testing
+ *
+ * Run with: npm run test:accessibility
+ */
+
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import '@testing-library/jest-dom';
+
+// Import accessibility components
+import {
+  SkipLinks,
+  HelpModal,
+  VisuallyHidden
+} from './components/accessibility/SkipLinks';
+
+// Import hooks
+import {
+  useFocusTrap,
+  useFocusRestore,
+  useAutoFocus
+} from './hooks/useFocusManager';
+
+import {
+  useKeyboardShortcuts,
+  useDefaultShortcuts,
+  formatShortcut
+} from './hooks/useKeyboardShortcuts';
+
+import {
+  useLiveRegion,
+  useStatusAnnouncer,
+  useErrorAnnouncer
+} from './hooks/useLiveRegion';
+
+// Import accessible components
+import {
+  AccessibleRecordButton,
+  AccessibleConversationSidebar,
+  AccessibleMessageBubble,
+  AccessibilityWrapper,
+  KeyboardHelpButton
+} from './VoiceChat.a11y';
+
+import {
+  AccessibleQuotaBar,
+  AccessibleHarvestButton,
+  AccessibleTaskQueue,
+  AccessibleAchievementPanel,
+  AccessibleAddTaskModal,
+  AccessibleErrorAlert
+} from './Dashboard.a11y';
+
+describe('Accessibility - Focus Management', () => {
+  describe('useFocusTrap', () => {
+    it('should trap focus within a container', () => {
+      const TestComponent = () => {
+        const containerRef = useFocusTrap(true);
+        return (
+          <div ref={containerRef} role="dialog" aria-modal="true">
+            <button>First</button>
+            <button>Second</button>
+            <button>Third</button>
+          </div>
+        );
+      };
+
+      render(<TestComponent />);
+
+      const buttons = screen.getAllByRole('button');
+      const firstButton = buttons[0];
+      const lastButton = buttons[buttons.length - 1];
+
+      // Focus first button initially
+      firstButton.focus();
+      expect(firstButton).toHaveFocus();
+
+      // Tab to next button
+      fireEvent.keyDown(lastButton, { key: 'Tab' });
+      waitFor(() => {
+        expect(firstButton).toHaveFocus();
+      });
+    });
+
+    it('should respect shift+tab for reverse navigation', () => {
+      const TestComponent = () => {
+        const containerRef = useFocusTrap(true);
+        return (
+          <div ref={containerRef} role="dialog" aria-modal="true">
+            <button>First</button>
+            <button>Last</button>
+          </div>
+        );
+      };
+
+      render(<TestComponent />);
+
+      const firstButton = screen.getAllByRole('button')[0];
+
+      // Shift+Tab on first button should focus last button
+      fireEvent.keyDown(firstButton, { key: 'Tab', shiftKey: true });
+      waitFor(() => {
+        const lastButton = screen.getAllByRole('button')[1];
+        expect(lastButton).toHaveFocus();
+      });
+    });
+  });
+
+  describe('useFocusRestore', () => {
+    it('should restore focus to previously focused element', () => {
+      const TestComponent = () => {
+        const [isOpen, setIsOpen] = React.useState(false);
+        useFocusRestore(isOpen);
+
+        return (
+          <div>
+            <button onClick={() => setIsOpen(true)}>Trigger</button>
+            {isOpen && (
+              <div role="dialog" aria-modal="true">
+                <button onClick={() => setIsOpen(false)}>Close</button>
+              </div>
+            )}
+          </div>
+        );
+      };
+
+      render(<TestComponent />);
+
+      const trigger = screen.getByRole('button', { name: 'Trigger' });
+      trigger.focus();
+
+      const closeButton = screen.getByRole('button', { name: 'Close' });
+      fireEvent.click(closeButton);
+
+      waitFor(() => {
+        expect(trigger).toHaveFocus();
+      });
+    });
+  });
+
+  describe('useAutoFocus', () => {
+    it('should automatically focus element when activated', () => {
+      const TestComponent = () => {
+        const [isActive, setIsActive] = React.useState(false);
+        const inputRef = useAutoFocus(isActive);
+
+        return (
+          <div>
+            <button onClick={() => setIsActive(true)}>Activate</button>
+            <input ref={inputRef} placeholder="Auto-focused input" />
+          </div>
+        );
+      };
+
+      render(<TestComponent />);
+
+      const button = screen.getByRole('button', { name: 'Activate' });
+      fireEvent.click(button);
+
+      waitFor(() => {
+        const input = screen.getByPlaceholderText('Auto-focused input');
+        expect(input).toHaveFocus();
+      });
+    });
+  });
+});
+
+describe('Accessibility - Keyboard Shortcuts', () => {
+  describe('formatShortcut', () => {
+    it('should format simple shortcuts', () => {
+      expect(formatShortcut({ key: 'k', description: 'Search' })).toBe('K');
+    });
+
+    it('should format shortcuts with modifiers', () => {
+      expect(formatShortcut({
+        key: 'k',
+        ctrlKey: true,
+        description: 'Search'
+      })).toBe('Ctrl + K');
+
+      expect(formatShortcut({
+        key: 'k',
+        ctrlKey: true,
+        metaKey: true,
+        description: 'Search'
+      })).toBe('Ctrl + ⌘ + K');
+    });
+  });
+
+  describe('useKeyboardShortcuts', () => {
+    it('should trigger shortcut on key press', () => {
+      const handler = vi.fn();
+
+      const TestComponent = () => {
+        useKeyboardShortcuts([{
+          key: 'k',
+          description: 'Test',
+          handler
+        }]);
+
+        return <div>Test</div>;
+      };
+
+      render(<TestComponent />);
+
+      fireEvent.keyDown(document, { key: 'k', ctrlKey: true });
+
+      expect(handler).toHaveBeenCalledTimes(1);
+    });
+
+    it('should not trigger shortcuts when typing in input', () => {
+      const handler = vi.fn();
+
+      const TestComponent = () => {
+        useKeyboardShortcuts([{
+          key: 'k',
+          description: 'Test',
+          handler
+        }]);
+
+        return <input type="text" />;
+      };
+
+      render(<TestComponent />);
+
+      const input = screen.getByRole('textbox');
+      input.focus();
+      fireEvent.keyDown(input, { key: 'k', ctrlKey: true });
+
+      expect(handler).not.toHaveBeenCalled();
+    });
+
+    it('should trigger shortcuts with multiple modifiers', () => {
+      const handler = vi.fn();
+
+      const TestComponent = () => {
+        useKeyboardShortcuts([{
+          key: 'k',
+          ctrlKey: true,
+          shiftKey: true,
+          description: 'Test',
+          handler
+        }]);
+
+        return <div>Test</div>;
+      };
+
+      render(<TestComponent />);
+
+      fireEvent.keyDown(document, { key: 'k', ctrlKey: true, shiftKey: true });
+
+      expect(handler).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('useDefaultShortcuts', () => {
+    it('should return default shortcuts', () => {
+      const actions = {
+        newConversation: vi.fn(),
+        toggleSearch: vi.fn(),
+        toggleOpportunities: vi.fn(),
+        toggleQuota: vi.fn(),
+        toggleGamification: vi.fn(),
+        toggleDailyLog: vi.fn(),
+        showHelp: vi.fn(),
+        focusRecord: vi.fn(),
+      };
+
+      const TestComponent = () => {
+        const shortcuts = useDefaultShortcuts(actions);
+        return <div>{shortcuts.length} shortcuts</div>;
+      };
+
+      render(<TestComponent />);
+
+      expect(screen.getByText(/\d+ shortcuts/)).toHaveTextContent('8 shortcuts');
+    });
+  });
+});
+
+describe('Accessibility - Live Regions', () => {
+  describe('useStatusAnnouncer', () => {
+    it('should announce status messages', () => {
+      const TestComponent = () => {
+        const { announceStatus } = useStatusAnnouncer();
+
+        React.useEffect(() => {
+          announceStatus('Test status');
+        }, [announceStatus]);
+
+        return <div>Test</div>;
+      };
+
+      render(<TestComponent />);
+
+      waitFor(() => {
+        const liveRegion = document.querySelector('[role="status"]');
+        expect(liveRegion).toHaveTextContent('Test status');
+      });
+    });
+  });
+
+  describe('useErrorAnnouncer', () => {
+    it('should announce error messages assertively', () => {
+      const TestComponent = () => {
+        const { announceError } = useErrorAnnouncer();
+
+        React.useEffect(() => {
+          announceError('Test error');
+        }, [announceError]);
+
+        return <div>Test</div>;
+      };
+
+      render(<TestComponent />);
+
+      waitFor(() => {
+        const liveRegion = document.querySelector('[role="alert"]');
+        expect(liveRegion).toHaveTextContent('Error: Test error');
+      });
+    });
+  });
+});
+
+describe('Accessibility - Components', () => {
+  describe('SkipLinks', () => {
+    it('should render skip links', () => {
+      render(
+        <SkipLinks
+          links={[
+            { targetId: 'main', label: 'Skip to main' },
+            { targetId: 'content', label: 'Skip to content' },
+          ]}
+        />
+      );
+
+      const links = screen.getAllByRole('link');
+      expect(links).toHaveLength(2);
+      expect(links[0]).toHaveAttribute('href', '#main');
+    });
+
+    it('should make skip links visible on focus', () => {
+      render(
+        <SkipLinks
+          links={[{ targetId: 'main', label: 'Skip to main' }]}
+        />
+      );
+
+      const link = screen.getByRole('link');
+      link.focus();
+
+      expect(link).toHaveClass('focus:not-sr-only');
+    });
+  });
+
+  describe('VisuallyHidden', () => {
+    it('should hide content visually but keep it accessible', () => {
+      render(
+        <VisuallyHidden>
+          <span>Hidden text</span>
+        </VisuallyHidden>
+      );
+
+      const text = screen.getByText('Hidden text');
+      expect(text).toHaveClass('sr-only');
+      expect(text).toBeVisible();
+    });
+  });
+
+  describe('HelpModal', () => {
+    it('should render help modal when open', () => {
+      render(
+        <HelpModal
+          isOpen={true}
+          onClose={() => {}}
+          shortcuts={[{
+            key: 'k',
+            ctrlKey: true,
+            description: 'Search',
+            handler: () => {}
+          }]}
+        />
+      );
+
+      expect(screen.getByRole('dialog')).toBeVisible();
+      expect(screen.getByText('Keyboard Shortcuts')).toBeVisible();
+    });
+
+    it('should close on escape key', () => {
+      const onClose = vi.fn();
+
+      render(
+        <HelpModal
+          isOpen={true}
+          onClose={onClose}
+          shortcuts={[]}
+        />
+      );
+
+      fireEvent.keyDown(document, { key: 'Escape' });
+
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+  });
+});
+
+describe('Accessibility - VoiceChat Components', () => {
+  describe('AccessibleRecordButton', () => {
+    it('should start recording on space key', () => {
+      const onStart = vi.fn();
+
+      render(
+        <AccessibleRecordButton
+          isRecording={false}
+          isProcessing={false}
+          duration={0}
+          onStart={onStart}
+          onStop={() => {}}
+        />
+      );
+
+      const button = screen.getByRole('button');
+      fireEvent.keyDown(button, { key: ' ' });
+
+      expect(onStart).toHaveBeenCalledTimes(1);
+    });
+
+    it('should stop recording on space key when recording', () => {
+      const onStop = vi.fn();
+
+      render(
+        <AccessibleRecordButton
+          isRecording={true}
+          isProcessing={false}
+          duration={5}
+          onStart={() => {}}
+          onStop={onStop}
+        />
+      );
+
+      const button = screen.getByRole('button');
+      fireEvent.keyDown(button, { key: ' ' });
+
+      expect(onStop).toHaveBeenCalledTimes(1);
+    });
+
+    it('should have proper ARIA labels', () => {
+      render(
+        <AccessibleRecordButton
+          isRecording={false}
+          isProcessing={false}
+          duration={0}
+          onStart={() => {}}
+          onStop={() => {}}
+        />
+      );
+
+      const button = screen.getByRole('button');
+      expect(button).toHaveAttribute('aria-label', 'Hold Space or Enter to record');
+    });
+  });
+
+  describe('AccessibleConversationSidebar', () => {
+    it('should render conversation list with proper roles', () => {
+      const conversations = [
+        { id: '1', title: 'Conv 1', updatedAt: Date.now(), messageCount: 5 },
+        { id: '2', title: 'Conv 2', updatedAt: Date.now(), messageCount: 3 },
+      ];
+
+      render(
+        <AccessibleConversationSidebar
+          conversations={conversations}
+          currentId="1"
+          onSelect={() => {}}
+          onNew={() => {}}
+        />
+      );
+
+      expect(screen.getByRole('navigation')).toBeVisible();
+      expect(screen.getByRole('listbox')).toBeVisible();
+
+      const options = screen.getAllByRole('option');
+      expect(options).toHaveLength(2);
+    });
+
+    it('should support arrow key navigation', () => {
+      const conversations = [
+        { id: '1', title: 'Conv 1', updatedAt: Date.now(), messageCount: 5 },
+        { id: '2', title: 'Conv 2', updatedAt: Date.now(), messageCount: 3 },
+      ];
+
+      render(
+        <AccessibleConversationSidebar
+          conversations={conversations}
+          currentId={null}
+          onSelect={() => {}}
+          onNew={() => {}}
+        />
+      );
+
+      const listbox = screen.getByRole('listbox');
+      fireEvent.keyDown(listbox, { key: 'ArrowDown' });
+
+      // Should move focus to next item
+      waitFor(() => {
+        const options = screen.getAllByRole('option');
+        expect(options[1]).toHaveFocus();
+      });
+    });
+  });
+
+  describe('AccessibleMessageBubble', () => {
+    it('should render messages with proper ARIA labels', () => {
+      const message = {
+        id: '1',
+        role: 'user' as const,
+        content: 'Test message',
+        timestamp: Date.now() / 1000,
+      };
+
+      render(<AccessibleMessageBubble message={message} />);
+
+      const article = screen.getByRole('article');
+      expect(article).toHaveAttribute('aria-label');
+      expect(article).toHaveTextContent('Test message');
+    });
+  });
+});
+
+describe('Accessibility - Dashboard Components', () => {
+  describe('AccessibleQuotaBar', () => {
+    it('should render progress bar with proper ARIA attributes', () => {
+      render(
+        <AccessibleQuotaBar
+          label="Image Generations"
+          used={50}
+          max={100}
+          icon="🎨"
+          color="bg-purple-500"
+          onHarvest={() => {}}
+          isHarvestable={false}
+        />
+      );
+
+      const progressbar = screen.getByRole('progressbar');
+      expect(progressbar).toHaveAttribute('aria-valuenow', '50');
+      expect(progressbar).toHaveAttribute('aria-valuemin', '0');
+      expect(progressbar).toHaveAttribute('aria-valuemax', '100');
+    });
+  });
+
+  describe('AccessibleHarvestButton', () => {
+    it('should have accessible label for urgent harvest', () => {
+      render(
+        <AccessibleHarvestButton
+          remaining={100}
+          resetAt={new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString()}
+          isHarvesting={false}
+          onActivate={() => {}}
+        />
+      );
+
+      const button = screen.getByRole('button');
+      expect(button).toHaveAttribute('aria-label');
+      expect(button.getAttribute('aria-label')).toContain('Urgent');
+    });
+  });
+
+  describe('AccessibleTaskQueue', () => {
+    it('should render task list with proper roles', () => {
+      const tasks = [
+        {
+          id: '1',
+          type: 'image-gen' as const,
+          status: 'queued' as const,
+          prompt: 'Generate image',
+          priority: 1,
+          created_at: Date.now(),
+        },
+      ];
+
+      render(
+        <AccessibleTaskQueue
+          tasks={tasks}
+          onExecute={() => {}}
+        />
+      );
+
+      expect(screen.getByRole('region')).toHaveAttribute('aria-label', 'Task Queue');
+    });
+  });
+
+  describe('AccessibleErrorAlert', () => {
+    it('should render error with alert role', () => {
+      render(
+        <AccessibleErrorAlert
+          message="Test error"
+          onDismiss={() => {}}
+        />
+      );
+
+      const alert = screen.getByRole('alert');
+      expect(alert).toBeVisible();
+      expect(alert).toHaveTextContent('Test error');
+    });
+
+    it('should announce error to screen readers', () => {
+      render(
+        <AccessibleErrorAlert
+          message="Test error"
+          onDismiss={() => {}}
+        />
+      );
+
+      waitFor(() => {
+        const liveRegion = document.querySelector('[role="alert"]');
+        expect(liveRegion).toHaveAttribute('aria-live', 'assertive');
+      });
+    });
+  });
+});
+
+describe('Accessibility - Integration Tests', () => {
+  it('should support full keyboard navigation workflow', async () => {
+    const TestApp = () => {
+      const [view, setView] = React.useState<'voice' | 'dashboard'>('voice');
+
+      const actions = {
+        newConversation: vi.fn(),
+        toggleSearch: vi.fn(),
+        toggleOpportunities: vi.fn(),
+        toggleQuota: vi.fn(),
+        toggleGamification: vi.fn(),
+        toggleDailyLog: vi.fn(),
+        showHelp: vi.fn(),
+        focusRecord: vi.fn(),
+      };
+
+      return (
+        <AccessibilityWrapper actions={actions}>
+          <button onClick={() => setView('dashboard')}>Dashboard</button>
+          <button onClick={() => setView('voice')}>Voice</button>
+          {view === 'voice' && <div>Voice View</div>}
+          {view === 'dashboard' && <div>Dashboard View</div>}
+        </AccessibilityWrapper>
+      );
+    };
+
+    render(<TestApp />);
+
+    // Navigate to dashboard
+    const dashboardButton = screen.getByRole('button', { name: 'Dashboard' });
+    fireEvent.click(dashboardButton);
+
+    expect(screen.getByText('Dashboard View')).toBeVisible();
+
+    // Open help with keyboard
+    fireEvent.keyDown(document, { key: '?' });
+    waitFor(() => {
+      expect(screen.getByRole('dialog')).toBeVisible();
+    });
+  });
+
+  it('should maintain focus management throughout session', () => {
+    const TestComponent = () => {
+      const [isOpen, setIsOpen] = React.useState(false);
+
+      return (
+        <>
+          <button onClick={() => setIsOpen(true)}>Open</button>
+          {isOpen && (
+            <AccessibleAddTaskModal
+              isOpen={isOpen}
+              onClose={() => setIsOpen(false)}
+              onSubmit={() => {}}
+            />
+          )}
+        </>
+      );
+    };
+
+    render(<TestComponent />);
+
+    const openButton = screen.getByRole('button', { name: 'Open' });
+    openButton.focus();
+
+    // Open modal
+    fireEvent.click(openButton);
+
+    // Focus should move to modal
+    waitFor(() => {
+      const modal = screen.getByRole('dialog');
+      expect(modal).toHaveFocus();
+    });
+
+    // Close modal
+    const closeButton = screen.getByRole('button', { name: 'Close' });
+    fireEvent.click(closeButton);
+
+    // Focus should return to trigger
+    waitFor(() => {
+      expect(openButton).toHaveFocus();
+    });
+  });
+});

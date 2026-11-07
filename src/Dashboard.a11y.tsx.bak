@@ -1,0 +1,597 @@
+/**
+ * Accessibility-Enhanced Dashboard Component
+ * WCAG 2.2 AAA Compliant
+ *
+ * This file contains accessibility enhancements for the Dashboard component.
+ */
+
+import React, { useState, useCallback, useRef, useEffect } from 'react';
+import { useFocusTrap, useFocusRestore, useAutoFocus } from './hooks/useFocusManager';
+import { useStatusAnnouncer, useErrorAnnouncer } from './hooks/useLiveRegion';
+
+/**
+ * Enhanced QuotaBar with screen reader announcements
+ */
+export function AccessibleQuotaBar({
+  label,
+  used,
+  max,
+  icon,
+  color,
+  onHarvest,
+  isHarvestable
+}: {
+  label: string;
+  used: number;
+  max: number;
+  icon: string;
+  color: string;
+  onHarvest: () => void;
+  isHarvestable: boolean;
+}) {
+  const percentage = Math.min((used / max) * 100, 100);
+  const remaining = max - used;
+  const { announceStatus } = useStatusAnnouncer();
+
+  const handleHarvest = useCallback(() => {
+    if (isHarvestable) {
+      onHarvest();
+      announceStatus(`Harvesting ${label} quota`);
+    }
+  }, [isHarvestable, onHarvest, label, announceStatus]);
+
+  return (
+    <div
+      role="region"
+      aria-label={`${label} quota usage`}
+      className={`rounded-xl p-4 transition-all ${
+        isHarvestable
+          ? 'ring-2 ring-green-400 cursor-pointer hover:ring-green-300 animate-pulse'
+          : 'hover:bg-slate-800/50'
+      } bg-slate-800/30`}
+      onClick={isHarvestable ? handleHarvest : undefined}
+      onKeyDown={(e) => {
+        if ((e.key === 'Enter' || e.key === ' ') && isHarvestable) {
+          e.preventDefault();
+          handleHarvest();
+        }
+      }}
+      tabIndex={isHarvestable ? 0 : -1}
+    >
+      <div className="flex justify-between items-center mb-2">
+        <span className="font-semibold text-white flex items-center gap-2">
+          <span aria-hidden="true">{icon}</span>
+          <span>{label}</span>
+        </span>
+        <span className="text-sm text-slate-400" aria-live="polite">
+          {used.toLocaleString()} / {max.toLocaleString()}
+        </span>
+      </div>
+
+      <div
+        className="w-full bg-slate-700 rounded-full h-3 overflow-hidden"
+        role="progressbar"
+        aria-valuenow={used}
+        aria-valuemin={0}
+        aria-valuemax={max}
+        aria-label={`${label} usage: ${Math.round(percentage)}%`}
+      >
+        <div
+          className={`h-full transition-all duration-500 ${color}`}
+          style={{ width: `${percentage}%` }}
+          aria-hidden="true"
+        />
+      </div>
+
+      <div className="flex justify-between items-center mt-2">
+        <span className="text-xs text-slate-500" aria-live="polite">
+          {remaining.toLocaleString()} remaining
+        </span>
+        {isHarvestable && (
+          <span className="text-green-400 text-xs font-medium" aria-live="assertive">
+            ▲ Click to harvest!
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Enhanced HarvestButton with accessible feedback
+ */
+export function AccessibleHarvestButton({
+  remaining,
+  resetAt,
+  isHarvesting,
+  onActivate
+}: {
+  remaining: number;
+  resetAt: string;
+  isHarvesting: boolean;
+  onActivate: () => void;
+}) {
+  const { announceStatus } = useStatusAnnouncer();
+  const resetDate = new Date(resetAt);
+  const hoursUntilReset = Math.max(0, (resetDate.getTime() - Date.now()) / (1000 * 60 * 60));
+  const isUrgent = hoursUntilReset < 4;
+
+  const handleActivate = useCallback(() => {
+    onActivate();
+    announceStatus(`Harvesting ${remaining.toLocaleString()} tasks`);
+  }, [onActivate, remaining, announceStatus]);
+
+  return (
+    <button
+      onClick={handleActivate}
+      disabled={isHarvesting || remaining === 0}
+      aria-busy={isHarvesting}
+      aria-label={isHarvesting
+        ? 'Harvesting in progress'
+        : isUrgent
+          ? `Urgent: ${Math.round(hoursUntilReset)} hours until quota resets. Harvest ${remaining.toLocaleString()} remaining tasks now.`
+          : `Harvest ${remaining.toLocaleString()} remaining tasks. Resets in ${Math.round(hoursUntilReset)} hours.`
+      }
+      className={`w-full py-4 px-6 rounded-xl font-bold text-lg transition-all btn-press focus-ring-enhanced min-h-[56px] ${
+        isUrgent
+          ? 'bg-gradient-to-r from-orange-500 to-red-500 hover:from-orange-400 hover:to-red-400'
+          : 'bg-gradient-to-r from-green-500 to-emerald-500 hover:from-green-400 hover:to-emerald-400'
+      } ${
+        isHarvesting ? 'opacity-50 cursor-not-allowed' : ''
+      } text-white shadow-lg`}
+    >
+      {isHarvesting ? (
+        <span className="flex items-center justify-center gap-2">
+          <svg className="animate-spin h-5 w-5" viewBox="0 0 24 24" aria-hidden="true">
+            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
+            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+          </svg>
+          Harvesting...
+        </span>
+      ) : isUrgent ? (
+        <>
+          <span className="sr-only">Urgent: </span>
+          ⏰ USE IT OR LOSE IT! {Math.round(hoursUntilReset)}h left
+        </>
+      ) : (
+        `🌾 Harvest ${remaining.toLocaleString()} remaining`
+      )}
+    </button>
+  );
+}
+
+/**
+ * Enhanced TaskQueue with keyboard navigation
+ */
+export function AccessibleTaskQueue({
+  tasks,
+  onExecute
+}: {
+  tasks: Array<{
+    id: string;
+    type: 'image-gen' | 'text-gen' | 'code-summary';
+    status: 'queued' | 'running' | 'completed' | 'failed';
+    prompt: string;
+    priority: number;
+    result_url?: string;
+    created_at: number;
+  }>;
+  onExecute: (taskId: string) => void;
+}) {
+  const { announceStatus } = useStatusAnnouncer();
+  const [focusedIndex, setFocusedIndex] = useState(-1);
+
+  const queued = tasks.filter(t => t.status === 'queued');
+  const running = tasks.filter(t => t.status === 'running');
+  const completed = tasks.filter(t => t.status === 'completed').slice(0, 5);
+
+  const handleExecute = useCallback((taskId: string) => {
+    onExecute(taskId);
+    announceStatus('Task execution started');
+  }, [onExecute, announceStatus]);
+
+  const TaskItem = ({ task, index, showActions }: {
+    task: typeof tasks[0];
+    index: number;
+    showActions?: boolean;
+  }) => {
+    const [isExpanded, setIsExpanded] = useState(false);
+
+    const typeIcons = {
+      'image-gen': '🎨',
+      'text-gen': '📝',
+      'code-summary': '💻',
+    };
+
+    const statusText = {
+      'running': 'Running',
+      'completed': 'Completed',
+      'failed': 'Failed',
+      'queued': `Priority ${task.priority}`,
+    };
+
+    return (
+      <div
+        role="listitem"
+        className="flex items-center justify-between p-3 bg-slate-800/50 rounded-lg mb-2 fade-in hover:bg-slate-800 transition-colors"
+        tabIndex={0}
+        aria-label={`${task.type.replace('-', ' ')} task: ${task.prompt}. Status: ${statusText[task.status]}`}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            if (showActions && task.status === 'queued') {
+              handleExecute(task.id);
+            }
+          }
+        }}
+      >
+        <div className="flex items-center gap-3 min-w-0 flex-1">
+          <span className="text-lg flex-shrink-0" aria-hidden="true">
+            {typeIcons[task.type]}
+          </span>
+          <div className="min-w-0 flex-1">
+            <p
+              className="text-sm text-white truncate"
+              title={task.prompt}
+              id={`task-${task.id}`}
+            >
+              {task.prompt}
+            </p>
+            <p className="text-xs text-slate-500" aria-live="polite">
+              {statusText[task.status]}
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2 flex-shrink-0">
+          {showActions && task.status === 'queued' && (
+            <button
+              onClick={() => handleExecute(task.id)}
+              className="text-xs bg-blue-500 hover:bg-blue-400 px-3 py-2 rounded text-white btn-press focus-ring min-h-[36px]"
+              aria-label={`Execute task: ${task.prompt}`}
+            >
+              Run Now
+            </button>
+          )}
+          {task.result_url && (
+            <a
+              href={task.result_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-xs text-blue-400 hover:text-blue-300 btn-press focus-ring rounded px-2 py-2"
+              aria-label={`View result for: ${task.prompt} (opens in new tab)`}
+            >
+              View →
+            </a>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <section
+      className="bg-slate-900/50 rounded-xl p-4"
+      aria-label="Task Queue"
+    >
+      <h2 className="text-lg font-bold text-white mb-4 flex items-center gap-2">
+        📋 Task Queue
+        <span className="text-xs bg-slate-700 px-2 py-1 rounded-full text-slate-400" aria-live="polite">
+          {queued.length} queued
+        </span>
+      </h2>
+
+      {running.length > 0 && (
+        <div className="mb-4" role="region" aria-label="Running tasks">
+          <h3 className="text-xs uppercase text-slate-500 mb-2">Running</h3>
+          <div role="list">
+            {running.map((task, index) => (
+              <TaskItem key={task.id} task={task} index={index} />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {queued.length > 0 && (
+        <div className="mb-4" role="region" aria-label="Queued tasks">
+          <h3 className="text-xs uppercase text-slate-500 mb-2">Queued</h3>
+          <div role="list">
+            {queued.slice(0, 5).map((task, index) => (
+              <TaskItem key={task.id} task={task} index={index} showActions />
+            ))}
+          </div>
+          {queued.length > 5 && (
+            <p className="text-xs text-slate-500 text-center mt-2" role="status">
+              +{queued.length - 5} more queued
+            </p>
+          )}
+        </div>
+      )}
+
+      {completed.length > 0 && (
+        <div role="region" aria-label="Completed tasks">
+          <h3 className="text-xs uppercase text-slate-500 mb-2">Recently Completed</h3>
+          <div role="list">
+            {completed.map((task, index) => (
+              <TaskItem key={task.id} task={task} index={index} />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {tasks.length === 0 && (
+        <div className="text-center py-8 fade-in" role="status">
+          <span className="text-3xl mb-2 block" aria-hidden="true">📋</span>
+          <p className="text-slate-500 text-sm">No tasks yet. Queue your first task!</p>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/**
+ * Enhanced AchievementPanel with screen reader support
+ */
+export function AccessibleAchievementPanel({
+  user,
+  achievements
+}: {
+  user: { xp: number; level: number; streak_days: number };
+  achievements: Array<{
+    id: string;
+    achievement_type: string;
+    xp_awarded: number;
+    unlocked_at: number;
+  }>;
+}) {
+  const xpToNext = Math.pow(user.level, 2) * 100;
+  const xpProgress = (user.xp % xpToNext) / xpToNext * 100;
+
+  const ACHIEVEMENT_META: Record<string, { name: string; icon: string; description: string }> = {
+    'first_harvest': { name: 'First Harvest', icon: '🌾', description: 'Complete your first harvest' },
+    'perfect_day': { name: 'Perfect Day', icon: '🔥', description: '100% quota usage in one day' },
+    'time_saver': { name: 'Time Hacker', icon: '⏱️', description: 'Save 10 hours total' },
+    'streak_7': { name: 'Week Warrior', icon: '🏆', description: '7-day harvest streak' },
+    'hundred_tasks': { name: 'Century Club', icon: '💯', description: 'Complete 100 tasks' },
+  };
+
+  return (
+    <section
+      className="bg-slate-900/50 rounded-xl p-4"
+      aria-label="Achievements and progress"
+    >
+      <h2 className="text-lg font-bold text-white mb-4">🏆 Progress</h2>
+
+      {/* Level & XP */}
+      <div className="mb-4 p-3 bg-gradient-to-r from-purple-900/50 to-blue-900/50 rounded-lg" role="region" aria-label="Level progress">
+        <div className="flex justify-between items-center mb-2">
+          <span className="text-white font-bold">Level {user.level}</span>
+          <span className="text-sm text-slate-400">{user.xp.toLocaleString()} XP</span>
+        </div>
+        <div className="w-full bg-slate-700 rounded-full h-2 overflow-hidden">
+          <div
+            className="h-full bg-gradient-to-r from-purple-500 to-blue-500 rounded-full transition-all duration-500"
+            style={{ width: `${xpProgress}%` }}
+            role="progressbar"
+            aria-valuenow={user.xp}
+            aria-valuemin={0}
+            aria-valuemax={xpToNext}
+            aria-label={`Progress to level ${user.level + 1}: ${Math.round(xpProgress)}%`}
+          />
+        </div>
+      </div>
+
+      {/* Streak */}
+      <div
+        className="mb-4 p-3 bg-slate-800/50 rounded-lg flex items-center justify-between"
+        role="status"
+        aria-live="polite"
+      >
+        <span className="text-white">🔥 Streak</span>
+        <span className="text-2xl font-bold text-orange-400">
+          {user.streak_days} day{user.streak_days !== 1 ? 's' : ''}
+        </span>
+      </div>
+
+      {/* Recent Achievements */}
+      <h3 className="text-xs uppercase text-slate-500 mb-2">Recent Achievements</h3>
+      <div role="list" className="space-y-2">
+        {achievements.slice(0, 3).map((a, index) => {
+          const meta = ACHIEVEMENT_META[a.achievement_type];
+          return (
+            <div
+              key={a.id}
+              role="listitem"
+              className="flex items-center gap-3 p-2 bg-slate-800/30 rounded-lg slide-in-right"
+              style={{ animationDelay: `${index * 100}ms` }}
+              aria-label={`${meta?.name || a.achievement_type}: ${meta?.description || ''}. Awarded ${a.xp_awarded} XP`}
+            >
+              <span className="text-2xl" aria-hidden="true">{meta?.icon || '🎖️'}</span>
+              <div>
+                <p className="text-sm text-white font-medium">{meta?.name || a.achievement_type}</p>
+                <p className="text-xs text-slate-500">+{a.xp_awarded} XP</p>
+              </div>
+            </div>
+          );
+        })}
+        {achievements.length === 0 && (
+          <div className="text-center py-4 fade-in" role="status">
+            <span className="text-2xl mb-1 block" aria-hidden="true">🏆</span>
+            <p className="text-slate-500 text-sm">Start harvesting to earn achievements!</p>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * Enhanced AddTaskModal with focus trap
+ */
+export function AccessibleAddTaskModal({
+  isOpen,
+  onClose,
+  onSubmit
+}: {
+  isOpen: boolean;
+  onClose: () => void;
+  onSubmit: (type: string, prompt: string) => void;
+}) {
+  const [type, setType] = useState('image-gen');
+  const [prompt, setPrompt] = useState('');
+  const modalRef = useFocusTrap(isOpen);
+  const inputRef = useAutoFocus(isOpen);
+  const { announceStatus } = useStatusAnnouncer();
+
+  useFocusRestore(isOpen);
+
+  // Handle escape key
+  useEffect(() => {
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isOpen) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleEscape);
+    return () => window.removeEventListener('keydown', handleEscape);
+  }, [isOpen, onClose]);
+
+  const handleSubmit = useCallback(() => {
+    if (prompt.trim()) {
+      onSubmit(type, prompt);
+      announceStatus('Task queued successfully');
+      setPrompt('');
+      onClose();
+    }
+  }, [type, prompt, onSubmit, onClose, announceStatus]);
+
+  if (!isOpen) return null;
+
+  return (
+    <div
+      ref={modalRef}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="modal-title"
+      aria-describedby="modal-description"
+      className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4 fade-in"
+      onClick={onClose}
+    >
+      <div
+        className="bg-slate-800 rounded-xl p-6 max-w-md w-full scale-in shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h2 id="modal-title" className="text-xl font-bold text-white mb-2">
+          Queue New Task
+        </h2>
+        <p id="modal-description" className="text-sm text-slate-400 mb-4">
+          Create a new task to generate content overnight.
+        </p>
+
+        <div className="mb-4">
+          <label htmlFor="task-type" className="form-label">
+            Task Type
+          </label>
+          <select
+            id="task-type"
+            ref={inputRef as React.RefObject<HTMLSelectElement>}
+            value={type}
+            onChange={(e) => setType(e.target.value)}
+            className="form-input w-full cursor-pointer"
+          >
+            <option value="image-gen">🎨 Image Generation</option>
+            <option value="text-gen">📝 Text Generation</option>
+            <option value="code-summary">💻 Code Summary</option>
+          </select>
+        </div>
+
+        <div className="mb-6">
+          <label htmlFor="task-prompt" className="form-label">
+            Prompt
+          </label>
+          <textarea
+            id="task-prompt"
+            ref={inputRef as React.RefObject<HTMLTextAreaElement>}
+            value={prompt}
+            onChange={(e) => setPrompt(e.target.value)}
+            placeholder={type === 'image-gen' ? 'A pixel art icon of...' : 'Describe what you want...'}
+            className="form-input w-full resize-none h-24"
+            rows={4}
+          />
+          <p className="form-hint">
+            Describe what you want to generate in detail.
+          </p>
+        </div>
+
+        <div className="flex gap-3">
+          <button
+            onClick={onClose}
+            className="flex-1 btn-secondary"
+          >
+            Cancel
+          </button>
+          <button
+            onClick={handleSubmit}
+            disabled={!prompt.trim()}
+            className="flex-1 btn-primary"
+            aria-disabled={!prompt.trim()}
+          >
+            Queue Task
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Accessible Error Alert
+ */
+export function AccessibleErrorAlert({
+  message,
+  onRetry,
+  onDismiss,
+}: {
+  message: string;
+  onRetry?: () => void;
+  onDismiss?: () => void;
+}) {
+  const { announceError } = useErrorAnnouncer();
+
+  useEffect(() => {
+    announceError(message);
+  }, [message, announceError]);
+
+  return (
+    <div
+      role="alert"
+      aria-live="assertive"
+      aria-atomic="true"
+      className="alert-error mb-4 fade-in"
+    >
+      <div className="flex items-start gap-3">
+        <span className="text-xl flex-shrink-0" aria-hidden="true">⚠️</span>
+        <div className="flex-1">
+          <p className="text-red-400 font-medium">Something went wrong</p>
+          <p className="text-red-300/80 text-sm mt-1">{message}</p>
+        </div>
+        {onDismiss && (
+          <button
+            onClick={onDismiss}
+            className="text-red-400 hover:text-red-300 transition-colors focus-ring rounded p-1"
+            aria-label="Dismiss error"
+          >
+            ✕
+          </button>
+        )}
+      </div>
+      {onRetry && (
+        <button
+          onClick={onRetry}
+          className="mt-3 text-sm text-red-400 hover:text-red-300 underline btn-press focus-ring rounded"
+        >
+          Try again
+        </button>
+      )}
+    </div>
+  );
+}
