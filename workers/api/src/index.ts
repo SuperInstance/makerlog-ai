@@ -35,7 +35,7 @@
 
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
-import { randomUUID } from 'crypto';
+import { randomUUID } from 'node:crypto';
 
 interface Env {
   DB: D1Database;
@@ -218,9 +218,10 @@ app.post('/api/tasks/:id/execute', async (c) => {
 
     if (task.type === 'image-gen') {
       // Generate image using Workers AI
-      const response = await c.env.AI.run('@cf/stabilityai/stable-diffusion-xl-base-1.0', {
+      const img = await c.env.AI.run('@cf/stabilityai/stable-diffusion-xl-base-1.0', {
         prompt: task.prompt,
-      }) as ArrayBuffer;
+      });
+      const response = await new Response(img as unknown as ReadableStream).arrayBuffer();
 
       // Store in R2
       const key = `images/${userId}/${taskId}.png`;
@@ -291,7 +292,7 @@ app.post('/api/harvest', async (c) => {
 
   // Execute tasks up to quota limit
   for (const row of queuedTasks.results || []) {
-    const task = row as Task;
+    const task = row as unknown as Task;
     
     // Check if we have quota
     if (task.type === 'image-gen' && quota.images.remaining <= 0) continue;
@@ -559,7 +560,7 @@ app.post('/api/voice/upload-chunk', async (c) => {
   const userId = c.req.header('X-User-Id') || 'demo-user';
 
   const formData = await c.req.formData();
-  const audioChunk = formData.get('audio') as File;
+  const audioChunk = formData.get('audio') as unknown as File;
   const recordingId = formData.get('recording_id') as string;
   const chunkIndex = parseInt(formData.get('chunk_index') as string || '0');
   const isFinal = formData.get('is_final') === 'true';
@@ -834,7 +835,7 @@ app.post('/api/voice/transcribe-stream', async (c) => {
   await ensureUser(c.env, userId);
 
   const formData = await c.req.formData();
-  const audioFile = formData.get('audio') as File;
+  const audioFile = formData.get('audio') as unknown as File;
   let conversationId = formData.get('conversation_id') as string;
 
   if (!audioFile) {
@@ -1090,7 +1091,7 @@ app.post('/api/voice/transcribe', async (c) => {
   await ensureUser(c.env, userId);
 
   const formData = await c.req.formData();
-  const audioFile = formData.get('audio') as File;
+  const audioFile = formData.get('audio') as unknown as File;
   let conversationId = formData.get('conversation_id') as string;
   
   if (!audioFile) {
@@ -1752,11 +1753,12 @@ app.post('/api/generate/image', async (c) => {
   }
 
   try {
-    const response = await c.env.AI.run('@cf/stabilityai/stable-diffusion-xl-base-1.0', {
+    const img = await c.env.AI.run('@cf/stabilityai/stable-diffusion-xl-base-1.0', {
       prompt,
       negative_prompt: negativePrompt || 'blurry, low quality, distorted',
       num_steps: steps,
-    }) as ArrayBuffer;
+    })
+    const response = await new Response(img as unknown as ReadableStream).arrayBuffer() as ArrayBuffer;
 
     // Store in R2
     const imageId = crypto.randomUUID();
@@ -1879,7 +1881,7 @@ app.post('/api/generate/summarize', async (c) => {
 app.post('/api/analyze/image', async (c) => {
   const userId = c.req.header('X-User-Id') || 'demo-user';
   const formData = await c.req.formData();
-  const imageFile = formData.get('image') as File;
+  const imageFile = formData.get('image') as unknown as File;
   const analysisType = formData.get('type') as string || 'caption';
 
   if (!imageFile) {
@@ -1907,9 +1909,10 @@ app.post('/api/analyze/image', async (c) => {
     const result = (response as { text?: string }).text || (response as { response?: string }).response || '';
 
     // Clean up temp image after 5 minutes
-    c.executionCtx.waitUntil(
-      setTimeout(() => c.env.R2.delete(tempKey), 5 * 60 * 1000)
-    );
+    c.executionCtx.waitUntil((async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5 * 60 * 1000));
+      await c.env.R2.delete(tempKey);
+    })());
 
     return c.json({
       success: true,
@@ -2241,7 +2244,7 @@ app.get('/api/desktop-connector/style-profile', async (c) => {
 
   const profile = await c.env.DB.prepare(`
     SELECT * FROM style_profiles WHERE user_id = ?
-  `).bind(userId).first();
+  `).bind(userId).first<{ user_id: string; preference_vector: string; prompt_modifiers: string; positive_example_count: number; negative_example_count: number }>();
 
   if (!profile) {
     // Return default profile
@@ -2274,7 +2277,7 @@ app.post('/api/desktop-connector/iteration', async (c) => {
   // Get original asset
   const asset = await c.env.DB.prepare(`
     SELECT * FROM generated_assets WHERE id = ?
-  `).bind(assetId).first();
+  `).bind(assetId).first<{ id: string; metadata: string; style_vector: string | null }>();
 
   if (!asset) {
     return c.json({ error: 'Asset not found' }, 404);
@@ -2321,7 +2324,7 @@ async function updateStyleProfile(env: Env, userId: string, assetId: string, fee
   // Get the asset with its embedding
   const asset = await env.DB.prepare(`
     SELECT * FROM generated_assets WHERE id = ?
-  `).bind(assetId).first();
+  `).bind(assetId).first<{ id: string; metadata: string; style_vector: string | null }>();
 
   if (!asset || !asset.style_vector) {
     return;
@@ -2332,9 +2335,10 @@ async function updateStyleProfile(env: Env, userId: string, assetId: string, fee
   const weight = 0.3;
 
   // Get current profile
+  interface ProfileRow { user_id: string; preference_vector: string; prompt_modifiers: string; positive_example_count: number; negative_example_count: number }
   let profile = await env.DB.prepare(`
     SELECT * FROM style_profiles WHERE user_id = ?
-  `).bind(userId).first();
+  `).bind(userId).first<ProfileRow>();
 
   if (!profile) {
     // Create new profile
@@ -2365,7 +2369,7 @@ async function updateStyleProfile(env: Env, userId: string, assetId: string, fee
     // Normalize
     const magnitude = Math.sqrt(newVector.reduce((sum: number, v: number) => sum + v * v, 0));
     const normalizedVector = magnitude > 0
-      ? newVector.map(v => v / magnitude)
+      ? newVector.map((v: number) => v / magnitude)
       : newVector;
 
     // Add tags to prompt modifiers
@@ -2384,7 +2388,7 @@ async function updateStyleProfile(env: Env, userId: string, assetId: string, fee
 
     const magnitude = Math.sqrt(newVector.reduce((sum: number, v: number) => sum + v * v, 0));
     const normalizedVector = magnitude > 0
-      ? newVector.map(v => v / magnitude)
+      ? newVector.map((v: number) => v / magnitude)
       : newVector;
   }
 
