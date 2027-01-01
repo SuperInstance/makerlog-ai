@@ -12,7 +12,7 @@
     "api:deploy": "cd workers/api && npm run deploy",
     "deploy:all": "npm run build && npm run api:deploy && wrangler pages deploy dist --project-name makerlog-dashboard",
     "db:migrate": "wrangler d1 execute makerlog-db --file=./packages/db/schema.sql",
-    "db:migrate:test": "npm --prefix workers/api exec wrangler -- d1 execute makerlog-db --local --file ../../packages/db/schema.sql"
+    "db:migrate:test": "cd workers/api && npx wrangler d1 execute makerlog-db --local --file ../../packages/db/schema.sql"
   },
   "dependencies": {
     "react": "^18.2.0",
