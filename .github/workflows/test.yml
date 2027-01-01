@@ -17,6 +17,9 @@ on:
           - voice
           - performance
 
+permissions:
+  contents: read
+
 env:
   NODE_VERSION: '20'
 
