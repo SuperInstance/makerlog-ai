@@ -560,7 +560,7 @@ app.post('/api/voice/upload-chunk', async (c) => {
   const userId = c.req.header('X-User-Id') || 'demo-user';
 
   const formData = await c.req.formData();
-  const audioChunk = formData.get('audio') as File;
+  const audioChunk = formData.get('audio') as unknown as File;
   const recordingId = formData.get('recording_id') as string;
   const chunkIndex = parseInt(formData.get('chunk_index') as string || '0');
   const isFinal = formData.get('is_final') === 'true';
@@ -835,7 +835,7 @@ app.post('/api/voice/transcribe-stream', async (c) => {
   await ensureUser(c.env, userId);
 
   const formData = await c.req.formData();
-  const audioFile = formData.get('audio') as File;
+  const audioFile = formData.get('audio') as unknown as File;
   let conversationId = formData.get('conversation_id') as string;
 
   if (!audioFile) {
@@ -1091,7 +1091,7 @@ app.post('/api/voice/transcribe', async (c) => {
   await ensureUser(c.env, userId);
 
   const formData = await c.req.formData();
-  const audioFile = formData.get('audio') as File;
+  const audioFile = formData.get('audio') as unknown as File;
   let conversationId = formData.get('conversation_id') as string;
   
   if (!audioFile) {
@@ -1881,7 +1881,7 @@ app.post('/api/generate/summarize', async (c) => {
 app.post('/api/analyze/image', async (c) => {
   const userId = c.req.header('X-User-Id') || 'demo-user';
   const formData = await c.req.formData();
-  const imageFile = formData.get('image') as File;
+  const imageFile = formData.get('image') as unknown as File;
   const analysisType = formData.get('type') as string || 'caption';
 
   if (!imageFile) {
