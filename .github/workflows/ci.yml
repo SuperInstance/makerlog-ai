@@ -65,12 +65,11 @@ jobs:
       - name: Run TypeScript check
         run: npx tsc --noEmit
 
-      - name: Run Wrangler checks
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: wrangler types
+      - name: Generate worker env types
+        # wrangler types is offline codegen; the action wrapper only ran
+        # because deploy jobs need auth, so the lint job was failing on an
+        # empty apiToken secret. Call the local devDependency directly.
+        run: npx wrangler types
 
   # Frontend unit tests
   test-frontend:
